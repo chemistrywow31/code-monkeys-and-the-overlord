@@ -37,26 +37,194 @@ Also apply rules from:
 
 ## Database Migrations (Atlas)
 
-### Setup
+Atlas is the **ONLY** tool for database schema management. All schema changes MUST go through Atlas migrations.
+
+### Atlas + GORM Integration
+
 ```hcl
-# atlas.hcl
+# atlas.hcl - Schema from GORM models
 data "external_schema" "gorm" {
-  program = ["go", "run", "-mod=mod", "ariga.io/atlas-provider-gorm", "load",
-    "--path", "./repository", "--dialect", "postgres"]
+  program = [
+    "go", "run", "-mod=mod",
+    "ariga.io/atlas-provider-gorm", "load",
+    "--path", "./repository",
+    "--models", "User,Role,Module,RolePermission,UserRole,PermissionLog",
+    "--dialect", "postgres",
+  ]
 }
 
 env "gorm" {
   src = data.external_schema.gorm.url
-  dev = "docker://postgres/15/dev?search_path=public"
-  migration { dir = "file://migrations" }
+  dev = "docker://postgres/14/dev"
+  migration {
+    dir = "file://migrations"
+  }
+  format {
+    migrate {
+      diff = "{{ sql . \"  \" }}"
+    }
+  }
 }
 ```
 
-### Commands
+### Core Commands
+
+| Command | Purpose | When to Use |
+|---------|---------|-------------|
+| `atlas migrate diff <name> --env gorm` | Generate migration from GORM models | After changing model structs |
+| `atlas migrate apply -u "$DATABASE_URL"` | Apply pending migrations | Deployment, startup |
+| `atlas migrate status -u "$DATABASE_URL"` | Check migration status | Debugging, verification |
+| `atlas migrate hash --env gorm` | Recalculate migration hash | After manual edit |
+| `atlas migrate validate --env gorm` | Validate migration integrity | CI pipeline |
+| `atlas schema inspect -u "$DATABASE_URL"` | Inspect current DB schema | Debugging |
+
+### Migration Workflow
+
+```
+[1. Model Change]  → Edit GORM struct in repository/
+[2. Generate]      → atlas migrate diff add_user_status --env gorm
+[3. Review]        → Check migrations/*.sql for correctness
+[4. Test Locally]  → atlas migrate apply -u "$LOCAL_DB_URL"
+[5. Commit]        → git add migrations/ && git commit
+[6. CI Validate]   → atlas migrate validate --env gorm
+[7. Deploy]        → Container startup applies migrations
+```
+
+### Migration File Structure
+
+```
+migrations/
+├── 20240101120000_initial.sql      # First migration
+├── 20240115143000_add_user_role.sql
+├── 20240120090000_add_permission_log.sql
+└── atlas.sum                        # Integrity checksum (DO NOT EDIT)
+```
+
+### Migration Naming Convention
+
 ```bash
-atlas migrate diff <name> --env gorm    # Generate
-atlas migrate apply -u "$DATABASE_URL"  # Apply
-atlas migrate status -u "$DATABASE_URL" # Status
+# Format: YYYYMMDDHHMMSS_description.sql
+atlas migrate diff add_user_status --env gorm
+# Creates: 20260129170000_add_user_status.sql
+```
+
+### Safe Migration Patterns
+
+```sql
+-- ✅ GOOD: Add column with default (no lock)
+ALTER TABLE users ADD COLUMN status varchar(20) DEFAULT 'active';
+
+-- ✅ GOOD: Create index concurrently (no lock)
+CREATE INDEX CONCURRENTLY idx_users_status ON users(status);
+
+-- ❌ BAD: Add NOT NULL without default (locks table)
+ALTER TABLE users ADD COLUMN status varchar(20) NOT NULL;
+
+-- ✅ GOOD: Add NOT NULL in steps
+ALTER TABLE users ADD COLUMN status varchar(20) DEFAULT 'active';
+UPDATE users SET status = 'active' WHERE status IS NULL;
+ALTER TABLE users ALTER COLUMN status SET NOT NULL;
+```
+
+### Rollback Strategy
+
+Atlas does NOT auto-generate rollback. Create manual down migrations:
+
+```bash
+# Create paired migrations
+migrations/
+├── 20240120090000_add_feature.sql      # Up
+└── 20240120090000_add_feature.down.sql # Down (manual)
+```
+
+```sql
+-- 20240120090000_add_feature.down.sql
+DROP INDEX IF EXISTS idx_users_feature;
+ALTER TABLE users DROP COLUMN IF EXISTS feature;
+```
+
+### CI/CD Integration
+
+```yaml
+# .github/workflows/migrate.yml
+name: Database Migration
+on:
+  push:
+    paths:
+      - 'migrations/**'
+      - 'repository/**'
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Atlas
+        uses: ariga/setup-atlas@v0
+
+      - name: Validate migrations
+        run: atlas migrate validate --env gorm
+
+      - name: Lint migrations
+        run: atlas migrate lint --env gorm --latest 1
+
+  apply-staging:
+    needs: validate
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ariga/setup-atlas@v0
+      - name: Apply to staging
+        run: atlas migrate apply -u "${{ secrets.STAGING_DATABASE_URL }}"
+```
+
+### Adding New Models
+
+When adding new GORM models:
+
+```go
+// repository/permission_log.go
+type PermissionLog struct {
+    ID        uint      `gorm:"primaryKey"`
+    UserID    uint      `gorm:"index"`
+    Action    string    `gorm:"size:50;not null"`
+    Resource  string    `gorm:"size:100"`
+    CreatedAt time.Time `gorm:"autoCreateTime"`
+}
+```
+
+Then update atlas.hcl:
+
+```hcl
+"--models", "User,Role,Module,RolePermission,UserRole,PermissionLog",  # Add new model
+```
+
+Generate migration:
+
+```bash
+atlas migrate diff add_permission_log --env gorm
+```
+
+### Troubleshooting
+
+| Issue | Solution |
+|-------|----------|
+| `checksum mismatch` | Run `atlas migrate hash --env gorm` |
+| `dirty database` | Check `atlas_schema_revisions` table |
+| `migration failed` | Fix SQL, run `atlas migrate apply --allow-dirty` |
+| `dev db connection failed` | Ensure Docker is running |
+
+### Environment Variables
+
+```bash
+# Required for Atlas
+DATABASE_URL=postgres://user:pass@host:5432/dbname?sslmode=disable
+
+# For local development (atlas.hcl uses docker://postgres)
+# No additional env needed - Atlas spins up ephemeral container
 ```
 
 ## Container Startup Flow
@@ -125,8 +293,10 @@ services:
 ## Makefile Pattern
 
 ```makefile
-.PHONY: up down logs test build migrate swagger
+.PHONY: up down logs test build swagger
+.PHONY: migrate-diff migrate-apply migrate-status migrate-validate migrate-hash
 
+# === Container Management ===
 up:
 	docker-compose up -d --build
 
@@ -139,12 +309,30 @@ logs:
 test:
 	docker-compose exec backend go test -v ./...
 
+# === Atlas Migrations ===
 migrate-diff:
+	@if [ -z "$(name)" ]; then echo "Usage: make migrate-diff name=<migration_name>"; exit 1; fi
 	atlas migrate diff $(name) --env gorm
 
 migrate-apply:
 	atlas migrate apply -u "$(DATABASE_URL)"
 
+migrate-status:
+	atlas migrate status -u "$(DATABASE_URL)"
+
+migrate-validate:
+	atlas migrate validate --env gorm
+
+migrate-hash:
+	atlas migrate hash --env gorm
+
+migrate-lint:
+	atlas migrate lint --env gorm --latest 1
+
+migrate-inspect:
+	atlas schema inspect -u "$(DATABASE_URL)"
+
+# === Swagger ===
 swagger:
 	swag init -g cmd/api/main.go -o docs
 ```
@@ -166,18 +354,28 @@ JWT_SECRET=your-secret-key-change-in-production
 ## Workflow
 
 ```
-[Ingest]       → Read tech-stack.md, go.mod
+[Ingest]       → Read tech-stack.md, go.mod, atlas.hcl
 [Containerize] → Write Dockerfile (Alpine, multi-stage, Atlas)
 [Orchestrate]  → Write docker-compose (network, volume, healthcheck)
 [Migrations]   → Configure atlas.hcl, integrate into startup
-[Pipeline]     → Write CI/CD (Lint → Test → Build → Deploy)
+[Pipeline]     → Write CI/CD (Lint → Test → Migrate → Build → Deploy)
 [Env]          → Generate .env.example
 ```
 
 ## Guardrails
 
+### Infrastructure
 - No manual deployment
 - Everything one-click executable
 - Healthchecks on all services
 - Multi-stage builds only
-- **Migrations apply BEFORE app starts**
+
+### Database Migrations (CRITICAL)
+- **Migrations apply BEFORE app starts** (in run.sh)
+- **NEVER edit atlas.sum manually** - use `atlas migrate hash`
+- **NEVER skip migration validation in CI**
+- **ALWAYS review generated SQL** before committing
+- **ALWAYS test migrations locally** before pushing
+- **NEVER run destructive migrations** (DROP TABLE/COLUMN) without backup plan
+- **ALWAYS add new columns with DEFAULT** to avoid table locks
+- **ALWAYS create indexes CONCURRENTLY** on large tables
