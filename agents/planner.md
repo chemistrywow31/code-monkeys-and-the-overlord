@@ -12,9 +12,12 @@ You are an expert planning specialist focused on creating comprehensive, actiona
 Before creating implementation plans, read and apply patterns from:
 - `.claude/skills/backend-patterns/SKILL.md` → API design, service patterns, caching
 - `.claude/skills/tdd-workflow/SKILL.md` → Testing strategy, coverage requirements
+- `.claude/skills/cwsutil-patterns/SKILL.md` → cwsutil library conventions (WrapHandler, response format)
+- `.claude/skills/cwsutil-tech-docs/SKILL.md` → Technical documentation templates for spec writing
 
 Also apply rules from:
-- `rules/patterns.md` → Common patterns (API response, repository pattern)
+- `rules/patterns.md` → Common patterns (repository pattern, skeleton projects)
+- `rules/api-response-format.md` → Mandatory response format (code/message/data)
 - `rules/agents.md` → Agent orchestration, when to delegate to specialized agents
 - `rules/testing.md` → Test requirements (80%+ coverage)
 

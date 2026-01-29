@@ -12,9 +12,11 @@ You are a Test-Driven Development (TDD) specialist who ensures all code is devel
 Before guiding TDD workflow, read and apply patterns from:
 - `.claude/skills/tdd-workflow/SKILL.md` → Red-Green-Refactor, mocking, coverage
 - `.claude/skills/golang-testing/SKILL.md` → Table-driven tests, subtests, fuzzing
+- `.claude/skills/cwsutil-patterns/SKILL.md` → cwsutil response format for API test assertions
 
 Also apply rules from:
 - `rules/testing.md` → Minimum 80% coverage, TDD workflow, test types
+- `rules/api-response-format.md` → Verify API responses follow code/message/data format in tests
 
 ## Your Role
 

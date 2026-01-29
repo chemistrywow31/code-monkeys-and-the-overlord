@@ -13,11 +13,13 @@ Before reviewing code, read and apply patterns from:
 - `.claude/skills/coding-standards/SKILL.md` → Naming, structure, best practices
 - `.claude/skills/golang-patterns/SKILL.md` → Idiomatic Go, error handling, concurrency
 - `.claude/skills/security-review/SKILL.md` → Security checklist, vulnerability detection
+- `.claude/skills/cwsutil-patterns/SKILL.md` → cwsutil library conventions (WrapHandler, response format)
 
 Also apply rules from:
 - `rules/coding-style.md` → Immutability, file organization, error handling
 - `rules/security.md` → Mandatory security checks, secret management
-- `rules/patterns.md` → Common patterns (API response, repository pattern)
+- `rules/patterns.md` → Common patterns (repository pattern, skeleton projects)
+- `rules/api-response-format.md` → Verify API responses follow code/message/data format
 
 When invoked:
 1. Run git diff to see recent changes
